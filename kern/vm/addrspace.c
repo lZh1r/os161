@@ -167,6 +167,8 @@ as_destroy(struct addrspace *as)
 	 * Clean up as needed.
 	 */
 
+    lock_acquire(as->lock);
+
     for (int i = 0; i < PT_SIZE; i++) {
         if (as->page_dir->entries[i] != NULL) {
             struct page_table *pt = as->page_dir->entries[i];
@@ -187,9 +189,12 @@ as_destroy(struct addrspace *as)
         next = temp;
     }
 
+    lock_release(as->lock);
+
     lock_destroy(as->lock);
     kfree(as->page_dir);
 	kfree(as);
+
     itlb_flush();
 }
 
@@ -208,10 +213,6 @@ as_activate(void)
 	}
 
     itlb_flush();
-
-	/*
-	 * Write this.
-	 */
 }
 
 void

@@ -20,6 +20,7 @@ pt_upsert(struct addrspace *as, vaddr_t addr, pte_t **ret) {
         if (pt == NULL) {
             return ENOMEM;
         }
+        bzero(pt, sizeof(struct page_table));
         pdir->entries[dir_index] = pt;
     }
 

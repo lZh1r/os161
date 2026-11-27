@@ -582,7 +582,9 @@ proc_wait(struct proc *proc, bool nohang)
     proc_destroy(proc);
 
     // parent bookkeeping
-    lock_acquire(curproc->p_sleeplock);
+    if (!nohang) {
+        lock_acquire(curproc->p_sleeplock);
+    }
     
     struct proc *holder;
     unsigned index = 0;
@@ -600,7 +602,9 @@ proc_wait(struct proc *proc, bool nohang)
     }
     proc_array_remove(curproc->p_children, index);
 
-    lock_release(curproc->p_sleeplock);
+    if (!nohang) {
+        lock_release(curproc->p_sleeplock);
+    }
 
     proc_release_id(exit_pid);
 
@@ -626,6 +630,11 @@ proc_exit(int exitcode) {
             lock_acquire(p->p_sleeplock);
             p->p_parent = reaper;
             lock_release(p->p_sleeplock);
+
+            lock_acquire(reaper->p_sleeplock);
+            proc_array_add(reaper->p_children, p, NULL);
+            lock_release(reaper->p_sleeplock);
+
             proc_array_remove(curproc->p_children, i - 1);
         }
     }
@@ -633,7 +642,15 @@ proc_exit(int exitcode) {
     struct proc *p = curproc;
     proc_remthread(curthread);
     cv_signal(p->p_cv, p->p_sleeplock);
+
+    if (child_amount > 0) {
+        lock_acquire(reaper->p_sleeplock);
+        cv_signal(reaper->p_cv, reaper->p_sleeplock);
+        lock_release(reaper->p_sleeplock);
+    }
+
     lock_release(p->p_sleeplock);
+
     thread_exit();
     panic("THE ZOMBIES ATE YOUR BRAINS!");
 }
@@ -648,8 +665,12 @@ proc_fork(struct trapframe *tf) {
     if (new_proc == NULL) {
         return NULL;
     }
-    struct addrspace *as = as_create();
-    as_copy(proc_getas(), &as);
+    struct addrspace *as = NULL;
+    if (as_copy(proc_getas(), &as)) {
+        new_proc->p_status = PROC_DESTROY;
+        proc_destroy(new_proc);
+        return NULL;
+    }
 
     new_proc->p_addrspace = as;
     
@@ -669,7 +690,12 @@ proc_fork(struct trapframe *tf) {
 	}
 	spinlock_release(&curproc->p_lock);
 
-    thread_fork("user thread", new_proc, enter_forked_process, tf, 0);
+    int result = thread_fork("user thread", new_proc, enter_forked_process, tf, 0);
+    if (result) {
+        new_proc->p_status = PROC_DESTROY;
+        proc_destroy(new_proc);
+        return NULL;
+    }
 
     return new_proc;
 }

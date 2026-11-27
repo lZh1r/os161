@@ -79,8 +79,13 @@ reaper_thread(void *junk1, unsigned long junk2) {
     (void)junk1;
     (void)junk2;
     while (1) {
+        unsigned num;
         lock_acquire(curproc->p_sleeplock);
-        unsigned num = proc_array_num(curproc->p_children);
+        num = proc_array_num(curproc->p_children);
+        while (!num) {
+            cv_wait(curproc->p_cv, curproc->p_sleeplock);
+            num = proc_array_num(curproc->p_children);
+        }
         for (unsigned i = 0; i < num; i++) {
             struct proc *child = proc_array_get(curproc->p_children, i);
             proc_wait(child, true);

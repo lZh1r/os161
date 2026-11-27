@@ -20,9 +20,12 @@ sys_open(userptr_t path, int openflags, mode_t mode, int *ret) {
         return EMFILE;
     }
     if (copyinstr(path, kpath, PATH_MAX, NULL)) {
+        kfree(kpath);
         return EFAULT;
     }
-    return proc_open(curproc, kpath, openflags, mode, ret);
+    int result = proc_open(curproc, kpath, openflags, mode, ret);
+    kfree(kpath);
+    return result;
 }
 
 int

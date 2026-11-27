@@ -93,14 +93,15 @@ as_copy(struct addrspace *old, struct addrspace **ret)
 	 */
 
     lock_acquire(old->lock);
+
     // copy page tables over
-    // TODO: copy over the underlying physical frames
     for (int i = 0; i < PT_SIZE; i++) {
         if (old->page_dir->entries[i] != NULL) {
             struct page_table *pt = kmalloc(sizeof(struct page_table));
             if (pt == NULL) {
                 goto fail;
             }
+            newas->page_dir->entries[i] = pt;
             for (int j = 0; j < PT_SIZE; j++) {
                 pte_t old_pte = old->page_dir->entries[i]->entries[j];
                 if (old_pte & PTE_RESIDENT) {
@@ -113,7 +114,6 @@ as_copy(struct addrspace *old, struct addrspace **ret)
                     pt->entries[j] = 0;
                 }
             }
-            newas->page_dir->entries[i] = pt;
         }
     }
 
@@ -360,6 +360,7 @@ as_complete_load(struct addrspace *as)
     }
 
     if (prev == NULL) {
+        kfree(heap);
         lock_release(as->lock);
         return EINVAL;
     }

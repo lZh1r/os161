@@ -5,7 +5,7 @@
 
 static struct coremap_entry *coremap;
 static unsigned int total_pages = 0;
-static unsigned int used_pages;
+static volatile unsigned int used_pages;
 static struct spinlock coremap_lock;
 static unsigned int first_free_index;
 
@@ -83,16 +83,18 @@ vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
         return ram_stealmem(npages);
     }
 
+    if (!locked) {
+        spinlock_acquire(&coremap_lock);
+    }
+
     if (npages > total_pages || (npages + used_pages) > total_pages) {
+        spinlock_release(&coremap_lock);
         return 0;
     }
 
     paddr_t result = 0;
 
-    if (!locked) {
-        spinlock_acquire(&coremap_lock);
-    }
-    for (unsigned i = first_free_index; i < total_pages - npages; i++) {
+    for (unsigned i = first_free_index; i <= total_pages - npages; i++) {
         struct coremap_entry *entry = &coremap[i];
         if (entry->status != CORE_FREE) {
             continue;
@@ -145,10 +147,7 @@ vm_free(paddr_t addr) {
     KASSERT(coremap[index].status != CORE_FREE);
     if (coremap[index].length > 1) {
         unsigned length = coremap[index].length;
-        if (length == 0) {
-            spinlock_release(&coremap_lock);
-            return;
-        }
+        KASSERT(length != 0);
         for (unsigned i = 0; i < length; i++) {
             struct coremap_entry *entry = &coremap[index + i];
             if (i > 0) {

@@ -194,6 +194,15 @@ syscall(struct trapframe *tf)
         err = sys_execv((userptr_t)tf->tf_a0, (userptr_t)tf->tf_a1);
         break;
 
+        case SYS_sbrk:
+        (void) 1;
+        void *rtv;
+        err = sys_sbrk((intptr_t)tf->tf_a0, &rtv);
+        if (!err) {
+            retval = (int32_t)rtv;
+        }
+        break;
+
 	    default:
 		kprintf("Unknown syscall %d\n", callno);
 		err = ENOSYS;

@@ -203,6 +203,10 @@ void pt_map(pte_t *pte, paddr_t frame_addr);
  */
 paddr_t pt_unmap(pte_t *pte);
 
+/*
+ * Get a vm region at address addr if any.
+ * The caller should be holding the address space lock.
+ */
 struct vm_region *as_probe(struct addrspace *as, vaddr_t addr);
 
 

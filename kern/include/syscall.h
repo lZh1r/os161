@@ -76,4 +76,7 @@ int sys___getcwd(userptr_t buf, size_t len, size_t *ret);
 int sys_dup2(int oldfd, int newfd);
 int sys_lseek(int fd, off_t offset, int whence, off_t *ret);
 
+/* vm */
+int sys_sbrk(intptr_t amount, void **ret);
+
 #endif /* _SYSCALL_H_ */

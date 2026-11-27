@@ -421,17 +421,15 @@ as_define_stack(struct addrspace *as, vaddr_t *stackptr)
 
 struct vm_region *
 as_probe(struct addrspace *as, vaddr_t addr) {
-    lock_acquire(as->lock);
     struct vm_region *cur = as->regions;
     struct vm_region *ret = NULL;
     while (cur != NULL) {
-        if (cur->start <= addr && addr < cur->end) {
+        if (cur->start <= addr && addr <= cur->end) {
             ret = cur;
             break;
         }
         cur = cur->next;
     }
-    lock_release(as->lock);
 
     return ret;
 }
@@ -443,11 +441,6 @@ vm_fault(int faulttype, vaddr_t faultaddress) {
     (void)faulttype;
     struct addrspace *as = proc_getas();
 
-    struct vm_region *reg = as_probe(as, faultaddress);
-    if (reg == NULL) {
-        return 1;
-    }
-
     vaddr_t addr = faultaddress & ~(PAGE_SIZE - 1);
     paddr_t tlb_p = itlb_read(addr);
     // Already in tlb
@@ -457,6 +450,12 @@ vm_fault(int faulttype, vaddr_t faultaddress) {
     }
 
     lock_acquire(as->lock);
+
+    struct vm_region *reg = as_probe(as, faultaddress);
+    if (reg == NULL) {
+        lock_release(as->lock);
+        return 1;
+    }
 
     // Get the relevant pte
     int result = pt_upsert(as, addr, &pte);

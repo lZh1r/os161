@@ -123,6 +123,10 @@ proc_close(struct proc *proc, int fd) {
         return EBADF;
     }
     struct openfile *of = openfile_array_get(proc->p_fdtable, (unsigned)fd);
+    if (of == NULL) {
+        lock_release(proc->p_sleeplock);
+        return EBADF;
+    }
     of_decref(of);
     release_fd(proc, fd, true);
     lock_release(proc->p_sleeplock);
@@ -149,6 +153,7 @@ proc_free_fdtable(struct proc *proc) {
 /* decrement reference count for openfile of, closing the underlying vnode if refcount reaches 0 */
 void
 of_decref(struct openfile *of) {
+    KASSERT(of != NULL);
     lock_acquire(of->of_lock);
     of->of_refcount--;
     lock_release(of->of_lock);
@@ -162,6 +167,7 @@ of_decref(struct openfile *of) {
 /* increment refcount for openfile of */
 void
 of_incref(struct openfile *of) {
+    KASSERT(of != NULL);
     lock_acquire(of->of_lock);
     of->of_refcount++;
     lock_release(of->of_lock);

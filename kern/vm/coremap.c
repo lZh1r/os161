@@ -134,6 +134,10 @@ vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
     if (!locked) {
         spinlock_release(&coremap_lock);
     }
+    
+    if (result) {
+        bzero((void *)PADDR_TO_KVADDR(result), npages * PAGE_SIZE);
+    }
 
     return result;
 }

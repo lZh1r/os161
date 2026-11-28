@@ -194,6 +194,8 @@ as_destroy(struct addrspace *as)
     lock_destroy(as->lock);
     kfree(as->page_dir);
 	kfree(as);
+
+    itlb_flush();
 }
 
 void

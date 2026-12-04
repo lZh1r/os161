@@ -41,7 +41,7 @@
 struct vnode;
 
 #define PT_SIZE 1024
-#define VM_STACK_PAGES 12
+#define VM_STACK_PAGES 256
 
 #define VM_REG_READ 0x01
 #define VM_REG_WRITE 0x02
@@ -54,7 +54,9 @@ struct vnode;
 #define PT_OFFSET(addr)(addr & 0xFFF)
 
 #define PTE_TO_PADDR(pte)(pte & (~0xFFF))
+#define PTE_TO_SLOT(pte)(PTE_TO_PADDR(pte) >> 12)
 #define PTE_RESIDENT 0x1
+#define PTE_SWAPPED 0x2
 
 /*
  *  Page table entry.
@@ -110,6 +112,10 @@ struct addrspace {
         struct lock *lock;
         struct page_directory *page_dir;
         struct vm_region *regions;
+        /* condition variable for refcount. Protected by coremap lock */
+        struct cv *cv;
+        unsigned refcount;
+        bool destroying;
 
         vaddr_t heap_start;
         vaddr_t heap_end;
@@ -202,6 +208,11 @@ void pt_map(pte_t *pte, paddr_t frame_addr);
  * Mark the virtual page as not resident and return its backing physical address.
  */
 paddr_t pt_unmap(pte_t *pte);
+
+/*
+ * Mark a virtual page as being evicted.
+ */
+void pt_evict(pte_t *pte, unsigned slot);
 
 /*
  * Get a vm region at address addr if any.

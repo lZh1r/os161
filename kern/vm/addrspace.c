@@ -67,6 +67,14 @@ as_create(void)
         return NULL;
     }
 
+    as->cv = cv_create("as cv");
+    if (as->cv == NULL) {
+        kfree(as->page_dir);
+        lock_destroy(as->lock);
+        kfree(as);
+        return NULL;
+    }
+
     for (int i = 0; i < PT_SIZE; i++) {
         as->page_dir->entries[i] = NULL;
     }
@@ -74,6 +82,8 @@ as_create(void)
     as->regions = NULL;
     as->heap_start = 0;
     as->heap_end = 0;
+    as->refcount = 0;
+    as->destroying = false;
 
 	return as;
 }
@@ -92,6 +102,8 @@ as_copy(struct addrspace *old, struct addrspace **ret)
 	 * Write this.
 	 */
 
+    lock_acquire(swap_addr_lock);
+
     lock_acquire(old->lock);
 
     // copy page tables over
@@ -104,12 +116,15 @@ as_copy(struct addrspace *old, struct addrspace **ret)
             newas->page_dir->entries[i] = pt;
             for (int j = 0; j < PT_SIZE; j++) {
                 pte_t old_pte = old->page_dir->entries[i]->entries[j];
+                // TODO: copy over swapped out pages as well
                 if (old_pte & PTE_RESIDENT) {
                     paddr_t new_paddr = vm_copy(PTE_TO_PADDR(old_pte));
                     if (!new_paddr) {
                         goto fail;
                     }
                     pt->entries[j] = new_paddr | PTE_RESIDENT;
+                } else if (old_pte & PTE_SWAPPED) {
+                    panic("implement me");
                 } else {
                     pt->entries[j] = 0;
                 }
@@ -151,6 +166,8 @@ as_copy(struct addrspace *old, struct addrspace **ret)
 
     lock_release(old->lock);
 
+    lock_release(swap_addr_lock);
+
 	*ret = newas;
 	return 0;
 
@@ -166,6 +183,12 @@ as_destroy(struct addrspace *as)
 	/*
 	 * Clean up as needed.
 	 */
+
+    lock_acquire(swap_addr_lock);
+    as->destroying = true;
+    while (as->refcount) {
+        cv_wait(as->cv, swap_addr_lock);
+    }
 
     lock_acquire(as->lock);
 
@@ -190,6 +213,7 @@ as_destroy(struct addrspace *as)
     }
 
     lock_release(as->lock);
+    lock_release(swap_addr_lock);
 
     lock_destroy(as->lock);
     kfree(as->page_dir);
@@ -322,7 +346,7 @@ as_prepare_load(struct addrspace *as)
             if (*pte & PTE_RESIDENT) {
                 continue;
             }
-            paddr_t addr = vm_alloc(1, CORE_USER, false);
+            paddr_t addr = vm_alloc(1, CORE_USER, i, false);
             if (addr == 0) {
                 lock_release(as->lock);
                 return ENOMEM;
@@ -470,21 +494,33 @@ vm_fault(int faulttype, vaddr_t faultaddress) {
     if (*pte & PTE_RESIDENT) {
         paddr = PTE_TO_PADDR(*pte);
     } else {
-        paddr = vm_alloc(1, CORE_USER, false);
-        if (paddr == 0) {
+        unsigned swap_slot = PTE_TO_SLOT(*pte);
+        if (swap_slot) {
             lock_release(as->lock);
-            return ENOMEM;
+            return 1;
+            // swapped out, gotta load it back
+        } else {
+            // fresh pte
+            paddr = vm_alloc(1, CORE_USER, addr, false);
+            if (paddr == 0) {
+                lock_release(as->lock);
+                return 1;
+                // time to evict somebody
+            }
+            pt_map(pte, paddr);
         }
-        pt_map(pte, paddr);
     }
 
+    KASSERT(paddr != 0);
     // Write to the TLB
     itlb_write(addr, paddr);
 
     lock_release(as->lock);
+
     return 0;
 }
 
 void vm_tlbshootdown(const struct tlbshootdown *shoot) {
     (void)shoot;
+    itlb_flush();
 }

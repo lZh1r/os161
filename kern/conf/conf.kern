@@ -356,6 +356,7 @@ optofffile dumbvm   vm/bootstrap.c
 optofffile dumbvm   vm/coremap.c
 optofffile dumbvm   vm/pagetable.c
 optofffile dumbvm   vm/tlb.c
+optofffile dumbvm   vm/swap.c
 
 optofffile dumbvm   test/vmtest.c
 

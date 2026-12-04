@@ -38,12 +38,12 @@
 
 
 #include <machine/vm.h>
+#include <spinlock.h>
 
 /* Fault-type arguments to vm_fault() */
 #define VM_FAULT_READ        0    /* A read was attempted */
 #define VM_FAULT_WRITE       1    /* A write was attempted */
 #define VM_FAULT_READONLY    2    /* A write to a readonly page was attempted*/
-
 
 /* Initialization function */
 void vm_bootstrap(void);
@@ -64,16 +64,30 @@ enum coremap_entry_type {
     CORE_RESERVED
 };
 
+struct addspace;
+struct addrspace *proc_getas(void);
+
 struct coremap_entry {
     unsigned length; // 0 for tail pages in kernel allocations
+    struct addrspace *as;
+    vaddr_t vpn;
+    bool pinned;
+    // If a frame is being evicted and another thread suddenly decides to free it,
+    // pending_free is set. Then the evictor checks for it and if it is set, it frees the thing.
+    bool pending_free;
     enum coremap_entry_type status;
 };
+
+struct lock *swap_addr_lock;
+struct spinlock coremap_lock;
 
 /* Initialize coremap */
 void coremap_init(void);
 
 /* Get the coremap pointer */
 struct coremap_entry *coremap_get(void);
+
+unsigned coremap_first_free_index(void);
 
 /* 
  * Get the total amount of pages a coremap can hold.
@@ -95,10 +109,17 @@ void vm_tlbshootdown(const struct tlbshootdown *);
  * General physical frame allocation function.
  * Returns a KERNEL virtual address
  */
-paddr_t vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked);
+paddr_t vm_alloc(unsigned npages, enum coremap_entry_type type, vaddr_t vpn, bool locked);
 void vm_free(paddr_t addr);
 paddr_t vm_copy(paddr_t addr);
 
+/*
+ * Steal a frame at paddr_t from its owner and give it to the caller's address space.
+ * Must only be called from swap subsystem.
+ * Returns true if there was a pending free, so that
+ * the swap system can free the bitmap slot and not update the owner's address space.
+ */
+bool vm_swap_steal(paddr_t paddr, vaddr_t vpn);
 
 /*
  * TLB helper functions
@@ -106,5 +127,29 @@ paddr_t vm_copy(paddr_t addr);
 void itlb_write(vaddr_t vaddr, paddr_t paddr);
 paddr_t itlb_read(vaddr_t vaddr);
 void itlb_flush(void);
+
+////// SWAPPING //////
+/* Initializes the swap subsystem */
+void swap_init(void);
+
+/* 
+ * Evicts a physical frame from memory, writes it to a swap slot and gives the frame to the caller's address space.
+ * A VPN is needed in order to properly update the frame.
+ * Updates the victim's address space accordingly.
+ * Returns a physical frame address of the newly freed frame.
+ */
+paddr_t swap_evict_some(vaddr_t vpn);
+/*
+ * Loads a page from a swap slot into some physical frame.
+ * The frame is found by this function and its number is returned in frame.
+ * If need be, swap_evict_some gets called inside.
+ */
+int swap_load(unsigned slot, vaddr_t vpn, paddr_t *frame);
+
+/*
+ * Frees a slot in the swap map.
+ * Does not overwrite the data on the disk, just updates the bitmap.
+ */
+void swap_free_slot(unsigned slot);
 
 #endif /* _VM_H_ */

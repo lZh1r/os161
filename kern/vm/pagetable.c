@@ -35,14 +35,32 @@ pt_map(pte_t *pte, paddr_t frame_addr) {
     KASSERT(frame_addr % PAGE_SIZE == 0);
     *pte = frame_addr;
     *pte |= PTE_RESIDENT;
+    *pte &= ~PTE_SWAPPED;
 }
 
 paddr_t
 pt_unmap(pte_t *pte) {
     KASSERT(pte != NULL);
-    if (!(*pte & PTE_RESIDENT)) {
+    if (*pte & PTE_RESIDENT) {
+        paddr_t result = PTE_TO_PADDR(*pte); 
+        *pte = 0;
+        return result;
+    }
+
+    if (*pte & PTE_SWAPPED) {
+        swap_free_slot(PTE_TO_SLOT(*pte));
+        *pte = 0;
         return 0;
     }
+    // maybe some handling is needed
+    *pte = 0;   
+    return 0;
+}
+
+void
+pt_evict(pte_t *pte, unsigned slot) {
+    KASSERT(pte != NULL);
+    *pte = slot << 12;
     *pte &= ~PTE_RESIDENT;
-    return PTE_TO_PADDR(*pte);
+    *pte |= PTE_SWAPPED;
 }

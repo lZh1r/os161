@@ -1,13 +1,14 @@
 #include <types.h>
 #include <lib.h>
 #include <vm.h>
-#include <spinlock.h>
+#include <synch.h>
+#include <kern/errno.h>
 
 static struct coremap_entry *coremap;
-static unsigned int total_pages = 0;
+static unsigned total_pages = 0;
 static volatile unsigned int used_pages;
-static struct spinlock coremap_lock;
-static unsigned int first_free_index;
+struct spinlock coremap_lock;
+static unsigned first_free_index;
 
 static
 unsigned
@@ -77,8 +78,13 @@ coremap_used_bytes(void) {
     return used_pages * PAGE_SIZE;
 }
 
+unsigned int
+coremap_first_free_index(void) {
+    return first_free_index;
+}
+
 paddr_t
-vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
+vm_alloc(unsigned npages, enum coremap_entry_type type, vaddr_t vpn, bool locked) {
     if (!total_pages) {
         return ram_stealmem(npages);
     }
@@ -88,9 +94,13 @@ vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
     }
 
     if (npages > total_pages || (npages + used_pages) > total_pages) {
-        spinlock_release(&coremap_lock);
+        if (!locked) {
+            spinlock_release(&coremap_lock);
+        }
         return 0;
     }
+    
+    struct addrspace *as = proc_getas();
 
     paddr_t result = 0;
 
@@ -103,6 +113,8 @@ vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
             used_pages++;
             entry->status = type;
             entry->length = 1;
+            entry->as = as;
+            entry->vpn = vpn;
             result = i * PAGE_SIZE;
             break;
         } else {
@@ -122,11 +134,15 @@ vm_alloc(unsigned npages, enum coremap_entry_type type, bool locked) {
             result = i * PAGE_SIZE;
             entry->status = type;
             entry->length = npages;
+            entry->as = as;
+            entry->vpn = vpn;
             used_pages += npages;
             for (unsigned u = 1; u < npages; u++) {
                 entry = &coremap[i + u];
                 entry->status = type;
                 entry->length = 0; // means that this is a tail
+                entry->as = as;
+                entry->vpn = vpn;
             }
             break;
         }
@@ -163,10 +179,41 @@ vm_free(paddr_t addr) {
         }
         used_pages -= length;
     } else if (coremap[index].length == 1) {
-        coremap[index].status = CORE_FREE;
-        used_pages--;
+        if (coremap[index].pinned) {
+            coremap[index].pending_free = 1;
+        } else {
+            coremap[index].status = CORE_FREE;
+            used_pages--;
+        }
     }
     spinlock_release(&coremap_lock);
+}
+
+bool
+vm_swap_steal(paddr_t paddr, vaddr_t vpn) {
+    bool result;
+    unsigned index = paddr_to_index(paddr);
+
+    // should be holding swap_addr_lock
+
+    spinlock_acquire(&coremap_lock);
+    struct coremap_entry entry = coremap[index];
+    KASSERT(entry.status == CORE_USER);
+    KASSERT(entry.length == 1);
+
+    if (entry.pending_free) {
+        result = true;
+    } else {
+        result = false;
+    }
+    entry.pinned = false;
+    entry.pending_free = false;
+    entry.as = proc_getas();
+    entry.vpn = vpn;
+    bzero((void *)PADDR_TO_KVADDR(paddr), PAGE_SIZE);
+
+    spinlock_release(&coremap_lock);
+    return result;
 }
 
 paddr_t
@@ -174,7 +221,7 @@ vm_copy(paddr_t addr) {
     unsigned index = paddr_to_index(addr);
     spinlock_acquire(&coremap_lock);
     struct coremap_entry entry = coremap[index];
-    paddr_t result = vm_alloc(entry.length, entry.status, true);
+    paddr_t result = vm_alloc(entry.length, entry.status, entry.vpn, true);
     if (result) {
         memcpy((void *)PADDR_TO_KVADDR(result), (void *)PADDR_TO_KVADDR(addr), entry.length * PAGE_SIZE);
     }
@@ -184,11 +231,11 @@ vm_copy(paddr_t addr) {
 
 vaddr_t
 alloc_kpages(unsigned npages) {
-    paddr_t result = vm_alloc(npages, CORE_KERN, false);
+    paddr_t result = vm_alloc(npages, CORE_KERN, 0, false);
     if (result) {
         return PADDR_TO_KVADDR(result);
     }
-    return 0;
+    return result;
 }
 
 void
